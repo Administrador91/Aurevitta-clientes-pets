@@ -1,7 +1,6 @@
 
 <?php
-require_once __DIR__ . '/../clientes/conexao.php';
-
+require_once __DIR__ . '/conexao.php';
 $totalClientes = (int) $pdo->query("SELECT COUNT(*) FROM clientes")->fetchColumn();
 $totalPets = (int) $pdo->query("SELECT COUNT(*) FROM pets")->fetchColumn();
 
