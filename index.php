@@ -3,13 +3,27 @@
 require_once __DIR__ . '/conexao.php';
 
 // Indicadores do painel
-$totalClientes = (int) $pdo->query(
-    "SELECT COUNT(*) FROM clientes"
-)->fetchColumn();
+$totalClientes = (int) $pdo->query("
+    SELECT COUNT(*) FROM clientes
+")->fetchColumn();
 
-$totalPets = (int) $pdo->query(
-    "SELECT COUNT(*) FROM pets"
-)->fetchColumn();
+$totalPets = (int) $pdo->query("
+    SELECT COUNT(*) FROM pets
+")->fetchColumn();
+
+$totalAtendimentos = (int) $pdo->query("
+    SELECT COUNT(*) FROM atendimentos
+")->fetchColumn();
+
+$pagamentosPendentes = (int) $pdo->query("
+    SELECT COUNT(*) FROM pagamentos
+    WHERE status = 'Pendente'
+")->fetchColumn();
+
+$solicitacoesPendentes = (int) $pdo->query("
+    SELECT COUNT(*) FROM solicitacoes_chatbot
+    WHERE status IN ('Nova', 'Aguardando aprovação')
+")->fetchColumn();
 
 // Últimos 10 tutores cadastrados
 $stmt = $pdo->query("
@@ -119,11 +133,11 @@ h1 {
     color: #74837a;
 }
 
-/* CARDS */
+/* INDICADORES */
 
 .cards {
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(3, 1fr);
     gap: 20px;
     margin-bottom: 30px;
 }
@@ -146,6 +160,10 @@ h1 {
     font-weight: bold;
     color: #246b58;
     margin-top: 12px;
+}
+
+.card.pendente .numero {
+    color: #b87927;
 }
 
 h2 {
@@ -218,6 +236,12 @@ th {
 
 /* RESPONSIVIDADE */
 
+@media(max-width: 1000px) {
+    .cards {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+
 @media(max-width: 700px) {
 
     .sidebar {
@@ -249,7 +273,7 @@ th {
     }
 
     table {
-        min-width: 750px;
+        min-width: 850px;
     }
 }
 
@@ -311,23 +335,28 @@ th {
     <section class="cards">
 
         <div class="card">
-
             <span>👥 Tutores cadastrados</span>
-
-            <div class="numero">
-                <?= $totalClientes ?>
-            </div>
-
+            <div class="numero"><?= $totalClientes ?></div>
         </div>
 
         <div class="card">
-
             <span>🐾 Pets cadastrados</span>
+            <div class="numero"><?= $totalPets ?></div>
+        </div>
 
-            <div class="numero">
-                <?= $totalPets ?>
-            </div>
+        <div class="card">
+            <span>🩺 Atendimentos registrados</span>
+            <div class="numero"><?= $totalAtendimentos ?></div>
+        </div>
 
+        <div class="card pendente">
+            <span>💳 Pagamentos pendentes</span>
+            <div class="numero"><?= $pagamentosPendentes ?></div>
+        </div>
+
+        <div class="card pendente">
+            <span>💬 Solicitações pendentes</span>
+            <div class="numero"><?= $solicitacoesPendentes ?></div>
         </div>
 
     </section>
@@ -368,25 +397,15 @@ th {
 
                     <tr>
 
-                        <td>
-                            <?= e($cliente['nome']) ?>
-                        </td>
+                        <td><?= e($cliente['nome']) ?></td>
+
+                        <td><?= e($cliente['telefone']) ?></td>
+
+                        <td><?= e($cliente['email'] ?: 'Não informado') ?></td>
+
+                        <td><?= (int)$cliente['total_pets'] ?></td>
 
                         <td>
-                            <?= e($cliente['telefone']) ?>
-                        </td>
-
-                        <td>
-                            <?= e($cliente['email'] ?: 'Não informado') ?>
-                        </td>
-
-                        <td>
-                            <?= (int)$cliente['total_pets'] ?>
-                        </td>
-
-                        <td>
-
-                            <!-- EDITAR TUTOR -->
 
                             <a
                                 class="botao"
@@ -394,8 +413,6 @@ th {
                             >
                                 Editar
                             </a>
-
-                            <!-- EXCLUIR TUTOR -->
 
                             <form
                                 method="POST"
@@ -428,11 +445,9 @@ th {
             <?php else: ?>
 
                 <tr>
-
                     <td colspan="5" class="vazio">
                         Nenhum tutor cadastrado ainda.
                     </td>
-
                 </tr>
 
             <?php endif; ?>
