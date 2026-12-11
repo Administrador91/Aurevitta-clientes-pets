@@ -1,6 +1,6 @@
 
 <?php
-require_once __DIR__ . '/../clientes/conexao.php';
+require_once __DIR__ . '/conexao.php';
 
 function e($valor) {
     return htmlspecialchars((string)($valor ?? ''), ENT_QUOTES, 'UTF-8');
