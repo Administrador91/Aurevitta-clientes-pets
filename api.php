@@ -298,7 +298,7 @@ try {
         }
 
         /* =============================================
-           VALIDAR AÇÃO DE CRIAÇÃO
+           VALIDAR CRIAÇÃO
         ============================================= */
 
         if ($acao !== 'criar') {
@@ -310,7 +310,7 @@ try {
         }
 
         /* =============================================
-           RECEBER DADOS DA NOVA SOLICITAÇÃO
+           DADOS DA NOVA SOLICITAÇÃO
         ============================================= */
 
         $clienteId = idApi(
@@ -399,7 +399,7 @@ try {
         }
 
         /* =============================================
-           BUSCAR TUTOR
+           BUSCAR TUTOR E TELEFONE
         ============================================= */
 
         $stmt = $pdo->prepare("
@@ -569,9 +569,13 @@ try {
     ================================================= */
 
     $resposta = [
+
         'sucesso' => true,
+
         'sistema' => 'Aurevitta Clientes e Pets',
+
         'recurso' => $recurso,
+
         'gerado_em' => date('c')
     ];
 
@@ -666,7 +670,7 @@ try {
             break;
 
         /* =============================================
-           CLIENTES
+           CLIENTES - TELEFONE INCLUÍDO
         ============================================= */
 
         case 'clientes':
@@ -675,6 +679,7 @@ try {
                 SELECT
                     id,
                     nome,
+                    telefone,
                     data_cadastro
                 FROM clientes
                 ORDER BY id DESC
@@ -890,6 +895,7 @@ try {
 
         /* =============================================
            SOLICITAÇÕES E FILA DE ESPERA
+           CORREÇÃO DO TELEFONE DO TUTOR
         ============================================= */
 
         case 'solicitacoes':
@@ -898,6 +904,16 @@ try {
                 SELECT
                     sc.id,
                     sc.nome_tutor,
+
+                    COALESCE(
+                        NULLIF(TRIM(c.telefone), ''),
+                        sc.telefone
+                    ) AS telefone,
+
+                    c.telefone AS telefone_tutor,
+
+                    sc.mensagem,
+
                     sc.nome_pet,
                     sc.especie,
                     sc.servico_interesse,
@@ -1026,12 +1042,12 @@ try {
                 }
             }
 
-            /* Mantém compatibilidade com o FunilPro */
+            /* =========================================
+               RETORNO PARA O FUNILPRO
+            ========================================= */
 
             $resposta['dados'] =
                 $solicitacoes;
-
-            /* Dados separados para a fila de espera */
 
             $resposta['fila_espera'] =
                 $filaEspera;
