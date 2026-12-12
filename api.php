@@ -1,10 +1,8 @@
-
 <?php
 
 /* =====================================================
    AUREVITTA - API DE INTEGRAÇÃO
    Administrativo + Financeiro
-   Métodos: GET, POST e OPTIONS
 ===================================================== */
 
 header('Content-Type: application/json; charset=utf-8');
@@ -115,10 +113,12 @@ if (
 function validarData($data) {
 
     if ($data === null || $data === '') {
+
         return true;
     }
 
     if (!is_string($data)) {
+
         return false;
     }
 
@@ -141,6 +141,7 @@ function textoApi($valor) {
 function idApi($valor) {
 
     if (!is_int($valor) && !is_string($valor)) {
+
         return 0;
     }
 
@@ -155,6 +156,268 @@ function idApi($valor) {
     );
 
     return $id === false ? 0 : $id;
+}
+
+/* =====================================================
+   REGISTRAR PAGAMENTO
+===================================================== */
+
+function registrarPagamentoApi($pdo, $entrada) {
+
+    $pagamentoId = idApi(
+        $entrada['pagamento_id'] ?? 0
+    );
+
+    $formaPagamento = textoApi(
+        $entrada['forma_pagamento'] ?? ''
+    );
+
+    $formasPermitidas = [
+
+        'Pix',
+
+        'Dinheiro',
+
+        'Cartão de crédito',
+
+        'Cartão de débito',
+
+        'Transferência bancária'
+
+    ];
+
+    if (!$pagamentoId) {
+
+        responder(400, [
+            'sucesso' => false,
+            'erro' => 'Pagamento inválido.'
+        ]);
+    }
+
+    if (!in_array(
+        $formaPagamento,
+        $formasPermitidas,
+        true
+    )) {
+
+        responder(400, [
+            'sucesso' => false,
+            'erro' => 'Forma de pagamento inválida.'
+        ]);
+    }
+
+    try {
+
+        $pdo->beginTransaction();
+
+        /* Identificar atendimento vinculado */
+
+        $stmt = $pdo->prepare("
+            SELECT atendimento_id
+            FROM pagamentos
+            WHERE id = :id
+        ");
+
+        $stmt->execute([
+            ':id' => $pagamentoId
+        ]);
+
+        $vinculo = $stmt->fetch(
+            PDO::FETCH_ASSOC
+        );
+
+        if (!$vinculo) {
+
+            $pdo->rollBack();
+
+            responder(404, [
+                'sucesso' => false,
+                'erro' => 'Pagamento não encontrado.'
+            ]);
+        }
+
+        /* Bloquear atendimento durante a operação */
+
+        $stmt = $pdo->prepare("
+            SELECT
+                id,
+                status
+            FROM atendimentos
+            WHERE id = :id
+            FOR UPDATE
+        ");
+
+        $stmt->execute([
+            ':id' => $vinculo['atendimento_id']
+        ]);
+
+        $atendimento = $stmt->fetch(
+            PDO::FETCH_ASSOC
+        );
+
+        if (
+            !$atendimento ||
+            !in_array(
+                strtolower(trim($atendimento['status'])),
+                ['agendado', 'realizado'],
+                true
+            )
+        ) {
+
+            $pdo->rollBack();
+
+            responder(409, [
+                'sucesso' => false,
+                'erro' =>
+                    'Atendimento indisponível para recebimento.'
+            ]);
+        }
+
+        /* Bloquear pagamento durante a operação */
+
+        $stmt = $pdo->prepare("
+            SELECT
+                id,
+                atendimento_id,
+                valor,
+                status
+            FROM pagamentos
+            WHERE id = :id
+            FOR UPDATE
+        ");
+
+        $stmt->execute([
+            ':id' => $pagamentoId
+        ]);
+
+        $pagamento = $stmt->fetch(
+            PDO::FETCH_ASSOC
+        );
+
+        if (
+            !$pagamento ||
+            (int)$pagamento['atendimento_id'] !==
+            (int)$atendimento['id']
+        ) {
+
+            $pdo->rollBack();
+
+            responder(409, [
+                'sucesso' => false,
+                'erro' => 'Vínculo financeiro inválido.'
+            ]);
+        }
+
+        /* Impedir recebimento duplicado */
+
+        if (
+            strtolower(trim($pagamento['status']))
+            !== 'pendente'
+        ) {
+
+            $pdo->rollBack();
+
+            responder(409, [
+                'sucesso' => false,
+                'erro' =>
+                    'Somente pagamentos pendentes podem ser recebidos.'
+            ]);
+        }
+
+        if ((float)$pagamento['valor'] <= 0) {
+
+            $pdo->rollBack();
+
+            responder(400, [
+                'sucesso' => false,
+                'erro' => 'O pagamento não possui valor válido.'
+            ]);
+        }
+
+        /* Confirmar recebimento */
+
+        $stmt = $pdo->prepare("
+            UPDATE pagamentos
+            SET
+                status = 'Pago',
+                forma_pagamento = :forma,
+                data_pagamento = NOW()
+            WHERE id = :id
+              AND status = 'Pendente'
+        ");
+
+        $stmt->execute([
+
+            ':forma' => $formaPagamento,
+
+            ':id' => $pagamentoId
+
+        ]);
+
+        if ($stmt->rowCount() !== 1) {
+
+            $pdo->rollBack();
+
+            responder(409, [
+                'sucesso' => false,
+                'erro' =>
+                    'Não foi possível confirmar o recebimento.'
+            ]);
+        }
+
+        /* Consultar registro atualizado */
+
+        $stmt = $pdo->prepare("
+            SELECT
+                id,
+                atendimento_id,
+                valor,
+                forma_pagamento,
+                status,
+                data_pagamento
+            FROM pagamentos
+            WHERE id = :id
+        ");
+
+        $stmt->execute([
+            ':id' => $pagamentoId
+        ]);
+
+        $pagamentoAtualizado = $stmt->fetch(
+            PDO::FETCH_ASSOC
+        );
+
+        $pdo->commit();
+
+        responder(200, [
+
+            'sucesso' => true,
+
+            'mensagem' =>
+                'Pagamento registrado com sucesso.',
+
+            'dados' => $pagamentoAtualizado
+
+        ]);
+
+    } catch (Throwable $e) {
+
+        if ($pdo->inTransaction()) {
+
+            $pdo->rollBack();
+        }
+
+        error_log(
+            'Erro ao registrar pagamento Aurevitta: '
+            . $e->getMessage()
+        );
+
+        responder(500, [
+            'sucesso' => false,
+            'erro' =>
+                'Não foi possível registrar o pagamento.'
+        ]);
+    }
 }
 
 /* =====================================================
@@ -212,11 +475,19 @@ try {
 
     if ($metodo === 'POST') {
 
-        if ($recurso !== 'solicitacoes') {
+        if (!in_array(
+            $recurso,
+            [
+                'solicitacoes',
+                'pagamentos'
+            ],
+            true
+        )) {
 
             responder(405, [
                 'sucesso' => false,
-                'erro' => 'Operação de escrita não permitida.'
+                'erro' =>
+                    'Operação de escrita não permitida.'
             ]);
         }
 
@@ -235,7 +506,8 @@ try {
 
             responder(413, [
                 'sucesso' => false,
-                'erro' => 'Conteúdo inválido ou muito grande.'
+                'erro' =>
+                    'Conteúdo inválido ou muito grande.'
             ]);
         }
 
@@ -257,7 +529,27 @@ try {
         );
 
         /* =============================================
-           APROVAR, RECUSAR OU CANCELAR
+           OPERAÇÕES FINANCEIRAS
+        ============================================= */
+
+        if ($recurso === 'pagamentos') {
+
+            if ($acao === 'registrar_pagamento') {
+
+                registrarPagamentoApi(
+                    $pdo,
+                    $entrada
+                );
+            }
+
+            responder(400, [
+                'sucesso' => false,
+                'erro' => 'Ação financeira inválida.'
+            ]);
+        }
+
+        /* =============================================
+           GERENCIAMENTO DE SOLICITAÇÕES
         ============================================= */
 
         if (in_array(
@@ -265,7 +557,8 @@ try {
             [
                 'aprovar',
                 'recusar',
-                'cancelar'
+                'cancelar',
+                'editar_atendimento'
             ],
             true
         )) {
@@ -282,10 +575,13 @@ try {
                 ]);
             }
 
-            define(
-                'AUREVITTA_API_INTERNA',
-                true
-            );
+            if (!defined('AUREVITTA_API_INTERNA')) {
+
+                define(
+                    'AUREVITTA_API_INTERNA',
+                    true
+                );
+            }
 
             require_once $arquivo;
 
@@ -298,7 +594,7 @@ try {
         }
 
         /* =============================================
-           VALIDAR CRIAÇÃO
+           VALIDAR CRIAÇÃO DE SOLICITAÇÃO
         ============================================= */
 
         if ($acao !== 'criar') {
@@ -337,7 +633,11 @@ try {
             $entrada['mensagem'] ?? ''
         );
 
-        if (!$clienteId || !$petId || !$servicoId) {
+        if (
+            !$clienteId ||
+            !$petId ||
+            !$servicoId
+        ) {
 
             responder(400, [
                 'sucesso' => false,
@@ -399,7 +699,7 @@ try {
         }
 
         /* =============================================
-           BUSCAR TUTOR E TELEFONE
+           BUSCAR TUTOR
         ============================================= */
 
         $stmt = $pdo->prepare("
@@ -416,7 +716,9 @@ try {
             ':id' => $clienteId
         ]);
 
-        $cliente = $stmt->fetch();
+        $cliente = $stmt->fetch(
+            PDO::FETCH_ASSOC
+        );
 
         if (!$cliente) {
 
@@ -443,23 +745,28 @@ try {
         ");
 
         $stmt->execute([
+
             ':pet_id' => $petId,
+
             ':cliente_id' => $clienteId
+
         ]);
 
-        $pet = $stmt->fetch();
+        $pet = $stmt->fetch(
+            PDO::FETCH_ASSOC
+        );
 
         if (!$pet) {
 
-            responder(400, [
+            responder(404, [
                 'sucesso' => false,
                 'erro' =>
-                    'O pet não pertence ao tutor selecionado.'
+                    'Pet não encontrado ou não vinculado ao tutor.'
             ]);
         }
 
         /* =============================================
-           BUSCAR SERVIÇO ATIVO
+           BUSCAR SERVIÇO
         ============================================= */
 
         $stmt = $pdo->prepare("
@@ -477,7 +784,9 @@ try {
             ':id' => $servicoId
         ]);
 
-        $servico = $stmt->fetch();
+        $servico = $stmt->fetch(
+            PDO::FETCH_ASSOC
+        );
 
         if (!$servico) {
 
@@ -488,79 +797,123 @@ try {
         }
 
         /* =============================================
-           REGISTRAR NOVA SOLICITAÇÃO
+           REGISTRAR SOLICITAÇÃO
         ============================================= */
 
         $stmt = $pdo->prepare("
             INSERT INTO solicitacoes_chatbot (
+
                 nome_tutor,
+
                 telefone,
+
                 nome_pet,
+
                 especie,
+
                 servico_interesse,
+
                 mensagem,
+
                 cliente_id,
+
                 pet_id,
+
                 status,
+
                 data_solicitacao,
+
                 data_desejada,
+
                 periodo
+
             ) VALUES (
+
                 :nome_tutor,
+
                 :telefone,
+
                 :nome_pet,
+
                 :especie,
+
                 :servico_interesse,
+
                 :mensagem,
+
                 :cliente_id,
+
                 :pet_id,
+
                 'Nova',
+
                 NOW(),
+
                 :data_desejada,
+
                 :periodo
+
             )
         ");
 
         $stmt->execute([
 
-            ':nome_tutor' => $cliente['nome'],
+            ':nome_tutor' =>
+                $cliente['nome'],
 
             ':telefone' =>
                 $cliente['telefone'] ?? '',
 
-            ':nome_pet' => $pet['nome'],
+            ':nome_pet' =>
+                $pet['nome'],
 
-            ':especie' => $pet['especie'],
+            ':especie' =>
+                $pet['especie'],
 
             ':servico_interesse' =>
                 $servico['nome'],
 
-            ':mensagem' => $mensagem ?: null,
+            ':mensagem' =>
+                $mensagem ?: null,
 
-            ':cliente_id' => $clienteId,
+            ':cliente_id' =>
+                $clienteId,
 
-            ':pet_id' => $petId,
+            ':pet_id' =>
+                $petId,
 
             ':data_desejada' =>
                 $dataDesejada ?: null,
 
-            ':periodo' => $periodo ?: null
+            ':periodo' =>
+                $periodo ?: null
+
         ]);
 
         $solicitacaoId = (int)
             $pdo->lastInsertId();
 
         responder(201, [
+
             'sucesso' => true,
+
             'mensagem' =>
                 'Solicitação registrada com sucesso.',
+
             'dados' => [
+
                 'id' => $solicitacaoId,
+
                 'cliente_id' => $clienteId,
+
                 'pet_id' => $petId,
+
                 'servico' => $servico['nome'],
+
                 'status' => 'Nova'
+
             ]
+
         ]);
     }
 
@@ -572,17 +925,19 @@ try {
 
         'sucesso' => true,
 
-        'sistema' => 'Aurevitta Clientes e Pets',
+        'sistema' =>
+            'Aurevitta Clientes e Pets',
 
         'recurso' => $recurso,
 
         'gerado_em' => date('c')
+
     ];
 
     switch ($recurso) {
 
         /* =============================================
-           RESUMO
+           RESUMO GERAL
         ============================================= */
 
         case 'resumo':
@@ -605,72 +960,114 @@ try {
                     FROM atendimentos
                 ")->fetchColumn();
 
-            $stmt = $pdo->query("
-                SELECT COALESCE(SUM(valor), 0)
-                FROM atendimentos
-                WHERE status = 'Realizado'
-            ");
+            $resposta['servicos_ativos'] = (int)
+                $pdo->query("
+                    SELECT COUNT(*)
+                    FROM servicos
+                    WHERE ativo = 1
+                ")->fetchColumn();
 
-            $resposta['faturamento_realizado'] =
-                (float)$stmt->fetchColumn();
+            $resposta['solicitacoes'] = (int)
+                $pdo->query("
+                    SELECT COUNT(*)
+                    FROM solicitacoes_chatbot
+                ")->fetchColumn();
 
-            $stmt = $pdo->query("
-                SELECT COALESCE(SUM(valor), 0)
-                FROM pagamentos
-                WHERE status = 'Pago'
-            ");
+            /* Faturamento realizado */
 
-            $resposta['total_recebido'] =
-                (float)$stmt->fetchColumn();
+            $resposta['faturamento_realizado'] = (float)
+                $pdo->query("
+                    SELECT COALESCE(SUM(valor), 0)
+                    FROM atendimentos
+                    WHERE status = 'Realizado'
+                ")->fetchColumn();
 
-            $stmt = $pdo->query("
-                SELECT COALESCE(SUM(valor), 0)
-                FROM pagamentos
-                WHERE status = 'Pendente'
-            ");
+            /* Total recebido */
 
-            $resposta['total_pendente'] =
-                (float)$stmt->fetchColumn();
+            $resposta['total_recebido'] = (float)
+                $pdo->query("
+                    SELECT COALESCE(SUM(valor), 0)
+                    FROM pagamentos
+                    WHERE status = 'Pago'
+                ")->fetchColumn();
 
-            $stmt = $pdo->query("
-                SELECT
-                    especie,
-                    COUNT(*) AS quantidade
-                FROM pets
-                GROUP BY especie
-                ORDER BY quantidade DESC
-            ");
+            /* Total pendente */
 
-            $resposta['pets_por_especie'] =
-                $stmt->fetchAll();
+            $resposta['total_pendente'] = (float)
+                $pdo->query("
+                    SELECT COALESCE(SUM(valor), 0)
+                    FROM pagamentos
+                    WHERE status = 'Pendente'
+                ")->fetchColumn();
+
+            /* Faturamento previsto */
+
+            $resposta['faturamento_previsto'] =
+
+                $resposta['total_recebido'] +
+
+                $resposta['total_pendente'];
+
+            /* Quantidade de pagamentos */
+
+            $resposta['pagamentos_realizados'] = (int)
+                $pdo->query("
+                    SELECT COUNT(*)
+                    FROM pagamentos
+                    WHERE status = 'Pago'
+                ")->fetchColumn();
+
+            $resposta['pagamentos_pendentes'] = (int)
+                $pdo->query("
+                    SELECT COUNT(*)
+                    FROM pagamentos
+                    WHERE status = 'Pendente'
+                ")->fetchColumn();
+
+            /* Atendimentos por situação */
 
             $stmt = $pdo->query("
                 SELECT
                     status,
-                    COUNT(*) AS quantidade
+                    COUNT(*) AS total
+                FROM atendimentos
+                GROUP BY status
+            ");
+
+            $resposta['atendimentos_por_status'] =
+                $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+            /* Solicitações por situação */
+
+            $stmt = $pdo->query("
+                SELECT
+                    status,
+                    COUNT(*) AS total
                 FROM solicitacoes_chatbot
                 GROUP BY status
             ");
 
             $resposta['solicitacoes_por_status'] =
-                $stmt->fetchAll();
+                $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+            /* Pagamentos por situação */
 
             $stmt = $pdo->query("
-                SELECT COUNT(*)
-                FROM solicitacoes_chatbot
-                WHERE status IN (
-                    'Nova',
-                    'Aguardando aprovação'
-                )
+                SELECT
+                    status,
+                    COUNT(*) AS total,
+                    COALESCE(SUM(valor), 0) AS valor
+                FROM pagamentos
+                GROUP BY status
             ");
 
-            $resposta['solicitacoes_pendentes'] =
-                (int)$stmt->fetchColumn();
+            $resposta['pagamentos_por_status'] =
+                $stmt->fetchAll(PDO::FETCH_ASSOC);
 
             break;
 
         /* =============================================
-           CLIENTES - TELEFONE INCLUÍDO
+           CLIENTES
         ============================================= */
 
         case 'clientes':
@@ -687,7 +1084,7 @@ try {
             ");
 
             $resposta['dados'] =
-                $stmt->fetchAll();
+                $stmt->fetchAll(PDO::FETCH_ASSOC);
 
             break;
 
@@ -713,7 +1110,7 @@ try {
             ");
 
             $resposta['dados'] =
-                $stmt->fetchAll();
+                $stmt->fetchAll(PDO::FETCH_ASSOC);
 
             break;
 
@@ -736,7 +1133,7 @@ try {
             ");
 
             $resposta['dados'] =
-                $stmt->fetchAll();
+                $stmt->fetchAll(PDO::FETCH_ASSOC);
 
             break;
 
@@ -748,17 +1145,29 @@ try {
 
             $sql = "
                 SELECT
+
                     a.id,
+
                     a.cliente_id,
+
                     a.pet_id,
+
                     a.servico_id,
+
                     c.nome AS tutor,
+
                     pet.nome AS pet,
+
                     pet.especie,
+
                     s.nome AS servico,
+
                     a.data_atendimento,
+
                     a.valor,
+
                     a.status,
+
                     a.observacoes
 
                 FROM atendimentos a
@@ -799,7 +1208,9 @@ try {
             }
 
             $sql .= "
-                ORDER BY a.data_atendimento DESC
+                ORDER BY
+                    a.data_atendimento DESC,
+                    a.id DESC
                 LIMIT 500
             ";
 
@@ -808,7 +1219,7 @@ try {
             $stmt->execute($params);
 
             $resposta['dados'] =
-                $stmt->fetchAll();
+                $stmt->fetchAll(PDO::FETCH_ASSOC);
 
             break;
 
@@ -820,22 +1231,35 @@ try {
 
             $sql = "
                 SELECT
+
                     p.id,
+
                     p.atendimento_id,
+
                     p.valor,
+
                     p.forma_pagamento,
+
                     p.status,
+
                     p.data_pagamento,
 
                     a.data_atendimento,
+
                     a.status AS status_atendimento,
+
                     a.cliente_id,
+
                     a.pet_id,
+
                     a.servico_id,
 
                     c.nome AS tutor,
+
                     pet.nome AS pet,
+
                     pet.especie,
+
                     s.nome AS servico
 
                 FROM pagamentos p
@@ -878,50 +1302,193 @@ try {
                     $dataFim;
             }
 
+            /* Pendentes primeiro */
+
             $sql .= "
-                ORDER BY p.data_pagamento DESC,
-                         p.id DESC
-                LIMIT 500
+                ORDER BY
+
+                    CASE
+                        WHEN p.status = 'Pendente'
+                        THEN 0
+                        ELSE 1
+                    END ASC,
+
+                    CASE
+                        WHEN p.status = 'Pendente'
+                        THEN a.data_atendimento
+                    END ASC,
+
+                    p.data_pagamento DESC,
+
+                    p.id DESC
             ";
 
             $stmt = $pdo->prepare($sql);
 
             $stmt->execute($params);
 
+            $pagamentos = $stmt->fetchAll(
+                PDO::FETCH_ASSOC
+            );
+
+            /* =========================================
+               SEPARAR PAGAMENTOS E HISTÓRICO
+            ========================================= */
+
+            $pendentes = [];
+
+            $historico = [];
+
+            $totalRecebido = 0;
+
+            $totalPendente = 0;
+
+            $totalCancelado = 0;
+
+            $qtdPagos = 0;
+
+            $qtdPendentes = 0;
+
+            $qtdCancelados = 0;
+
+            foreach ($pagamentos as $pagamento) {
+
+                $status = strtolower(
+                    trim($pagamento['status'] ?? '')
+                );
+
+                $valor = (float)(
+                    $pagamento['valor'] ?? 0
+                );
+
+                if ($status === 'pendente') {
+
+                    $pendentes[] = $pagamento;
+
+                    $totalPendente += $valor;
+
+                    $qtdPendentes++;
+
+                } else {
+
+                    $historico[] = $pagamento;
+
+                    if ($status === 'pago') {
+
+                        $totalRecebido += $valor;
+
+                        $qtdPagos++;
+
+                    } elseif ($status === 'cancelado') {
+
+                        $totalCancelado += $valor;
+
+                        $qtdCancelados++;
+                    }
+                }
+            }
+
+            /* =========================================
+               INDICADORES FINANCEIROS
+            ========================================= */
+
+            $faturamentoPrevisto =
+
+                $totalRecebido +
+
+                $totalPendente;
+
+            $taxaRecebimento =
+
+                $faturamentoPrevisto > 0
+
+                ? round(
+                    (
+                        $totalRecebido /
+                        $faturamentoPrevisto
+                    ) * 100,
+                    2
+                )
+
+                : 0;
+
+            /* Compatibilidade com o FunilPro */
+
             $resposta['dados'] =
-                $stmt->fetchAll();
+                $pagamentos;
+
+            $resposta['pendentes'] =
+                $pendentes;
+
+            $resposta['historico'] =
+                $historico;
+
+            $resposta['total_pagamentos'] =
+                count($pagamentos);
+
+            $resposta['indicadores'] = [
+
+                'faturamento_previsto' =>
+                    round($faturamentoPrevisto, 2),
+
+                'total_recebido' =>
+                    round($totalRecebido, 2),
+
+                'total_pendente' =>
+                    round($totalPendente, 2),
+
+                'total_cancelado' =>
+                    round($totalCancelado, 2),
+
+                'quantidade_pagos' =>
+                    $qtdPagos,
+
+                'quantidade_pendentes' =>
+                    $qtdPendentes,
+
+                'quantidade_cancelados' =>
+                    $qtdCancelados,
+
+                'taxa_recebimento' =>
+                    $taxaRecebimento
+
+            ];
 
             break;
 
         /* =============================================
            SOLICITAÇÕES E FILA DE ESPERA
-           CORREÇÃO DO TELEFONE DO TUTOR
         ============================================= */
 
         case 'solicitacoes':
 
             $sql = "
                 SELECT
+
                     sc.id,
+
                     sc.nome_tutor,
 
-                    COALESCE(
-                        NULLIF(TRIM(c.telefone), ''),
-                        sc.telefone
-                    ) AS telefone,
+                    sc.telefone,
 
-                    c.telefone AS telefone_tutor,
+                    sc.nome_pet,
+
+                    sc.especie,
+
+                    sc.servico_interesse,
 
                     sc.mensagem,
 
-                    sc.nome_pet,
-                    sc.especie,
-                    sc.servico_interesse,
                     sc.status,
+
                     sc.data_solicitacao,
+
                     sc.data_desejada,
+
                     sc.periodo,
+
                     sc.cliente_id,
+
                     sc.pet_id,
 
                     c.nome AS tutor_cadastrado,
@@ -929,12 +1496,19 @@ try {
                     p.nome AS pet_cadastrado,
 
                     CASE
+
                         WHEN sc.status IN (
+
                             'Nova',
+
                             'Aguardando aprovação'
+
                         )
+
                         THEN 1
+
                         ELSE 0
+
                     END AS aguardando_atendimento
 
                 FROM solicitacoes_chatbot sc
@@ -982,28 +1556,47 @@ try {
                 ORDER BY
 
                     CASE
+
                         WHEN sc.status IN (
+
                             'Nova',
+
                             'Aguardando aprovação'
+
                         )
+
                         THEN 0
+
                         ELSE 1
+
                     END ASC,
 
                     CASE
+
                         WHEN sc.status IN (
+
                             'Nova',
+
                             'Aguardando aprovação'
+
                         )
+
                         THEN sc.data_solicitacao
+
                     END ASC,
 
                     CASE
+
                         WHEN sc.status IN (
+
                             'Nova',
+
                             'Aguardando aprovação'
+
                         )
+
                         THEN sc.id
+
                     END ASC,
 
                     sc.data_solicitacao DESC,
@@ -1017,7 +1610,9 @@ try {
 
             $stmt->execute($params);
 
-            $solicitacoes = $stmt->fetchAll();
+            $solicitacoes = $stmt->fetchAll(
+                PDO::FETCH_ASSOC
+            );
 
             $filaEspera = [];
 
@@ -1034,17 +1629,17 @@ try {
                     true
                 )) {
 
-                    $filaEspera[] = $solicitacao;
+                    $filaEspera[] =
+                        $solicitacao;
 
                 } else {
 
-                    $historico[] = $solicitacao;
+                    $historico[] =
+                        $solicitacao;
                 }
             }
 
-            /* =========================================
-               RETORNO PARA O FUNILPRO
-            ========================================= */
+            /* Compatibilidade com o FunilPro */
 
             $resposta['dados'] =
                 $solicitacoes;
