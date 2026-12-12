@@ -1,32 +1,54 @@
+
 <?php
-/**
- * AUREVITTA - API de integração
- * Métodos: GET, POST e OPTIONS
- */
+
+/* =====================================================
+   AUREVITTA - API DE INTEGRAÇÃO
+   Administrativo + Financeiro
+   Métodos: GET, POST e OPTIONS
+===================================================== */
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate');
 header('X-Content-Type-Options: nosniff');
 
+/* =====================================================
+   RESPOSTA JSON
+===================================================== */
+
 function responder($status, $dados) {
+
     http_response_code($status);
+
     echo json_encode(
         $dados,
-        JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+        JSON_UNESCAPED_UNICODE |
+        JSON_INVALID_UTF8_SUBSTITUTE
     );
+
     exit;
 }
+
+/* =====================================================
+   MÉTODOS HTTP
+===================================================== */
 
 $metodo = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
 if ($metodo === 'OPTIONS') {
+
     header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
-    header('Access-Control-Allow-Headers: Content-Type, X-API-Key, Authorization');
+
+    header(
+        'Access-Control-Allow-Headers: Content-Type, X-API-Key, Authorization'
+    );
+
     http_response_code(204);
+
     exit;
 }
 
 if (!in_array($metodo, ['GET', 'POST'], true)) {
+
     header('Allow: GET, POST, OPTIONS');
 
     responder(405, [
@@ -35,9 +57,9 @@ if (!in_array($metodo, ['GET', 'POST'], true)) {
     ]);
 }
 
-/* =========================================
+/* =====================================================
    AUTENTICAÇÃO
-========================================= */
+===================================================== */
 
 $chaveConfigurada = getenv('AUREVITTA_API_KEY');
 
@@ -48,18 +70,28 @@ $cabecalhos = function_exists('getallheaders')
 $chaveRecebida = $_SERVER['HTTP_X_API_KEY'] ?? '';
 
 if (!$chaveRecebida) {
+
     foreach ($cabecalhos as $nome => $valor) {
+
         if (strtolower($nome) === 'x-api-key') {
+
             $chaveRecebida = $valor;
+
             break;
         }
     }
 }
 
 if (!$chaveRecebida) {
+
     $autorizacao = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
 
-    if (preg_match('/^Bearer\s+(.+)$/i', $autorizacao, $matches)) {
+    if (preg_match(
+        '/^Bearer\s+(.+)$/i',
+        $autorizacao,
+        $matches
+    )) {
+
         $chaveRecebida = trim($matches[1]);
     }
 }
@@ -69,15 +101,16 @@ if (
     !$chaveRecebida ||
     !hash_equals($chaveConfigurada, $chaveRecebida)
 ) {
+
     responder(401, [
         'sucesso' => false,
         'erro' => 'Acesso não autorizado.'
     ]);
 }
 
-/* =========================================
+/* =====================================================
    FUNÇÕES AUXILIARES
-========================================= */
+===================================================== */
 
 function validarData($data) {
 
@@ -99,6 +132,7 @@ function validarData($data) {
 }
 
 function textoApi($valor) {
+
     return is_string($valor)
         ? trim($valor)
         : '';
@@ -113,19 +147,24 @@ function idApi($valor) {
     $id = filter_var(
         $valor,
         FILTER_VALIDATE_INT,
-        ['options' => ['min_range' => 1]]
+        [
+            'options' => [
+                'min_range' => 1
+            ]
+        ]
     );
 
     return $id === false ? 0 : $id;
 }
 
-/* =========================================
+/* =====================================================
    VALIDAÇÃO DOS PARÂMETROS
-========================================= */
+===================================================== */
 
 $recurso = $_GET['recurso'] ?? 'resumo';
 
 if (!is_string($recurso)) {
+
     responder(400, [
         'sucesso' => false,
         'erro' => 'Recurso inválido.'
@@ -133,9 +172,13 @@ if (!is_string($recurso)) {
 }
 
 $dataInicio = $_GET['data_inicio'] ?? null;
+
 $dataFim = $_GET['data_fim'] ?? null;
 
-if (!validarData($dataInicio) || !validarData($dataFim)) {
+if (
+    !validarData($dataInicio) ||
+    !validarData($dataFim)
+) {
 
     responder(400, [
         'sucesso' => false,
@@ -143,7 +186,11 @@ if (!validarData($dataInicio) || !validarData($dataFim)) {
     ]);
 }
 
-if ($dataInicio && $dataFim && $dataInicio > $dataFim) {
+if (
+    $dataInicio &&
+    $dataFim &&
+    $dataInicio > $dataFim
+) {
 
     responder(400, [
         'sucesso' => false,
@@ -151,13 +198,17 @@ if ($dataInicio && $dataFim && $dataInicio > $dataFim) {
     ]);
 }
 
+/* =====================================================
+   CONEXÃO COM BANCO DE DADOS
+===================================================== */
+
 try {
 
     require_once __DIR__ . '/conexao.php';
 
-    /* =====================================
-       POST - CRIAR SOLICITAÇÃO
-    ===================================== */
+    /* =================================================
+       POST - OPERAÇÕES DE ESCRITA
+    ================================================= */
 
     if ($metodo === 'POST') {
 
@@ -177,7 +228,10 @@ try {
             16385
         );
 
-        if ($conteudo === false || strlen($conteudo) > 16384) {
+        if (
+            $conteudo === false ||
+            strlen($conteudo) > 16384
+        ) {
 
             responder(413, [
                 'sucesso' => false,
@@ -185,7 +239,10 @@ try {
             ]);
         }
 
-        $entrada = json_decode($conteudo, true);
+        $entrada = json_decode(
+            $conteudo,
+            true
+        );
 
         if (!is_array($entrada)) {
 
@@ -195,7 +252,54 @@ try {
             ]);
         }
 
-        $acao = textoApi($entrada['acao'] ?? '');
+        $acao = textoApi(
+            $entrada['acao'] ?? ''
+        );
+
+        /* =============================================
+           APROVAR, RECUSAR OU CANCELAR
+        ============================================= */
+
+        if (in_array(
+            $acao,
+            [
+                'aprovar',
+                'recusar',
+                'cancelar'
+            ],
+            true
+        )) {
+
+            $arquivo = __DIR__ .
+                '/aprovar_solicitacao.php';
+
+            if (!is_file($arquivo)) {
+
+                responder(503, [
+                    'sucesso' => false,
+                    'erro' =>
+                        'Módulo de gerenciamento indisponível.'
+                ]);
+            }
+
+            define(
+                'AUREVITTA_API_INTERNA',
+                true
+            );
+
+            require_once $arquivo;
+
+            gerenciarSolicitacao(
+                $pdo,
+                $entrada
+            );
+
+            exit;
+        }
+
+        /* =============================================
+           VALIDAR AÇÃO DE CRIAÇÃO
+        ============================================= */
 
         if ($acao !== 'criar') {
 
@@ -205,9 +309,21 @@ try {
             ]);
         }
 
-        $clienteId = idApi($entrada['cliente_id'] ?? 0);
-        $petId = idApi($entrada['pet_id'] ?? 0);
-        $servicoId = idApi($entrada['servico_id'] ?? 0);
+        /* =============================================
+           RECEBER DADOS DA NOVA SOLICITAÇÃO
+        ============================================= */
+
+        $clienteId = idApi(
+            $entrada['cliente_id'] ?? 0
+        );
+
+        $petId = idApi(
+            $entrada['pet_id'] ?? 0
+        );
+
+        $servicoId = idApi(
+            $entrada['servico_id'] ?? 0
+        );
 
         $dataDesejada = textoApi(
             $entrada['data_desejada'] ?? ''
@@ -225,7 +341,8 @@ try {
 
             responder(400, [
                 'sucesso' => false,
-                'erro' => 'Selecione o tutor, o pet e o serviço.'
+                'erro' =>
+                    'Selecione o tutor, o pet e o serviço.'
             ]);
         }
 
@@ -239,7 +356,9 @@ try {
 
         $hoje = new DateTimeImmutable(
             'today',
-            new DateTimeZone('America/Sao_Paulo')
+            new DateTimeZone(
+                'America/Sao_Paulo'
+            )
         );
 
         if (
@@ -249,13 +368,19 @@ try {
 
             responder(400, [
                 'sucesso' => false,
-                'erro' => 'A data desejada não pode estar no passado.'
+                'erro' =>
+                    'A data desejada não pode estar no passado.'
             ]);
         }
 
         if (!in_array(
             $periodo,
-            ['', 'Manhã', 'Tarde', 'Noite'],
+            [
+                '',
+                'Manhã',
+                'Tarde',
+                'Noite'
+            ],
             true
         )) {
 
@@ -273,10 +398,15 @@ try {
             ]);
         }
 
-        /* Busca tutor */
+        /* =============================================
+           BUSCAR TUTOR
+        ============================================= */
 
         $stmt = $pdo->prepare("
-            SELECT id, nome, telefone
+            SELECT
+                id,
+                nome,
+                telefone
             FROM clientes
             WHERE id = :id
             LIMIT 1
@@ -296,10 +426,16 @@ try {
             ]);
         }
 
-        /* Busca pet e valida vínculo */
+        /* =============================================
+           BUSCAR PET E VALIDAR VÍNCULO
+        ============================================= */
 
         $stmt = $pdo->prepare("
-            SELECT id, cliente_id, nome, especie
+            SELECT
+                id,
+                cliente_id,
+                nome,
+                especie
             FROM pets
             WHERE id = :pet_id
               AND cliente_id = :cliente_id
@@ -317,14 +453,20 @@ try {
 
             responder(400, [
                 'sucesso' => false,
-                'erro' => 'O pet não pertence ao tutor selecionado.'
+                'erro' =>
+                    'O pet não pertence ao tutor selecionado.'
             ]);
         }
 
-        /* Busca serviço ativo */
+        /* =============================================
+           BUSCAR SERVIÇO ATIVO
+        ============================================= */
 
         $stmt = $pdo->prepare("
-            SELECT id, nome, valor
+            SELECT
+                id,
+                nome,
+                valor
             FROM servicos
             WHERE id = :id
               AND ativo = 1
@@ -345,7 +487,9 @@ try {
             ]);
         }
 
-        /* Registra solicitação */
+        /* =============================================
+           REGISTRAR NOVA SOLICITAÇÃO
+        ============================================= */
 
         $stmt = $pdo->prepare("
             INSERT INTO solicitacoes_chatbot (
@@ -381,13 +525,15 @@ try {
 
             ':nome_tutor' => $cliente['nome'],
 
-            ':telefone' => $cliente['telefone'] ?? '',
+            ':telefone' =>
+                $cliente['telefone'] ?? '',
 
             ':nome_pet' => $pet['nome'],
 
             ':especie' => $pet['especie'],
 
-            ':servico_interesse' => $servico['nome'],
+            ':servico_interesse' =>
+                $servico['nome'],
 
             ':mensagem' => $mensagem ?: null,
 
@@ -395,17 +541,19 @@ try {
 
             ':pet_id' => $petId,
 
-            ':data_desejada' => $dataDesejada ?: null,
+            ':data_desejada' =>
+                $dataDesejada ?: null,
 
             ':periodo' => $periodo ?: null
-
         ]);
 
-        $solicitacaoId = (int) $pdo->lastInsertId();
+        $solicitacaoId = (int)
+            $pdo->lastInsertId();
 
         responder(201, [
             'sucesso' => true,
-            'mensagem' => 'Solicitação registrada com sucesso.',
+            'mensagem' =>
+                'Solicitação registrada com sucesso.',
             'dados' => [
                 'id' => $solicitacaoId,
                 'cliente_id' => $clienteId,
@@ -416,9 +564,9 @@ try {
         ]);
     }
 
-    /* =====================================
+    /* =================================================
        GET - CONSULTA DE DADOS
-    ===================================== */
+    ================================================= */
 
     $resposta = [
         'sucesso' => true,
@@ -429,23 +577,29 @@ try {
 
     switch ($recurso) {
 
-        /* =================================
+        /* =============================================
            RESUMO
-        ================================= */
+        ============================================= */
 
         case 'resumo':
 
-            $resposta['clientes'] = (int) $pdo
-                ->query("SELECT COUNT(*) FROM clientes")
-                ->fetchColumn();
+            $resposta['clientes'] = (int)
+                $pdo->query("
+                    SELECT COUNT(*)
+                    FROM clientes
+                ")->fetchColumn();
 
-            $resposta['pets'] = (int) $pdo
-                ->query("SELECT COUNT(*) FROM pets")
-                ->fetchColumn();
+            $resposta['pets'] = (int)
+                $pdo->query("
+                    SELECT COUNT(*)
+                    FROM pets
+                ")->fetchColumn();
 
-            $resposta['atendimentos'] = (int) $pdo
-                ->query("SELECT COUNT(*) FROM atendimentos")
-                ->fetchColumn();
+            $resposta['atendimentos'] = (int)
+                $pdo->query("
+                    SELECT COUNT(*)
+                    FROM atendimentos
+                ")->fetchColumn();
 
             $stmt = $pdo->query("
                 SELECT COALESCE(SUM(valor), 0)
@@ -454,7 +608,7 @@ try {
             ");
 
             $resposta['faturamento_realizado'] =
-                (float) $stmt->fetchColumn();
+                (float)$stmt->fetchColumn();
 
             $stmt = $pdo->query("
                 SELECT COALESCE(SUM(valor), 0)
@@ -463,10 +617,21 @@ try {
             ");
 
             $resposta['total_recebido'] =
-                (float) $stmt->fetchColumn();
+                (float)$stmt->fetchColumn();
 
             $stmt = $pdo->query("
-                SELECT especie, COUNT(*) AS quantidade
+                SELECT COALESCE(SUM(valor), 0)
+                FROM pagamentos
+                WHERE status = 'Pendente'
+            ");
+
+            $resposta['total_pendente'] =
+                (float)$stmt->fetchColumn();
+
+            $stmt = $pdo->query("
+                SELECT
+                    especie,
+                    COUNT(*) AS quantidade
                 FROM pets
                 GROUP BY especie
                 ORDER BY quantidade DESC
@@ -476,7 +641,9 @@ try {
                 $stmt->fetchAll();
 
             $stmt = $pdo->query("
-                SELECT status, COUNT(*) AS quantidade
+                SELECT
+                    status,
+                    COUNT(*) AS quantidade
                 FROM solicitacoes_chatbot
                 GROUP BY status
             ");
@@ -484,74 +651,122 @@ try {
             $resposta['solicitacoes_por_status'] =
                 $stmt->fetchAll();
 
+            $stmt = $pdo->query("
+                SELECT COUNT(*)
+                FROM solicitacoes_chatbot
+                WHERE status IN (
+                    'Nova',
+                    'Aguardando aprovação'
+                )
+            ");
+
+            $resposta['solicitacoes_pendentes'] =
+                (int)$stmt->fetchColumn();
+
             break;
 
-        /* =================================
+        /* =============================================
            CLIENTES
-        ================================= */
+        ============================================= */
 
         case 'clientes':
 
             $stmt = $pdo->query("
-                SELECT id, nome, data_cadastro
+                SELECT
+                    id,
+                    nome,
+                    data_cadastro
                 FROM clientes
                 ORDER BY id DESC
                 LIMIT 500
             ");
 
-            $resposta['dados'] = $stmt->fetchAll();
+            $resposta['dados'] =
+                $stmt->fetchAll();
 
             break;
 
-        /* =================================
+        /* =============================================
            PETS
-        ================================= */
+        ============================================= */
 
         case 'pets':
 
             $stmt = $pdo->query("
-                SELECT id, cliente_id, nome, especie,
-                       raca, sexo, data_nascimento, peso
+                SELECT
+                    id,
+                    cliente_id,
+                    nome,
+                    especie,
+                    raca,
+                    sexo,
+                    data_nascimento,
+                    peso
                 FROM pets
                 ORDER BY id DESC
                 LIMIT 500
             ");
 
-            $resposta['dados'] = $stmt->fetchAll();
+            $resposta['dados'] =
+                $stmt->fetchAll();
 
             break;
 
-        /* =================================
+        /* =============================================
            SERVIÇOS
-        ================================= */
+        ============================================= */
 
         case 'servicos':
 
             $stmt = $pdo->query("
-                SELECT id, nome, descricao, valor, ativo
+                SELECT
+                    id,
+                    nome,
+                    descricao,
+                    valor,
+                    ativo
                 FROM servicos
                 WHERE ativo = 1
                 ORDER BY nome
             ");
 
-            $resposta['dados'] = $stmt->fetchAll();
+            $resposta['dados'] =
+                $stmt->fetchAll();
 
             break;
 
-        /* =================================
+        /* =============================================
            ATENDIMENTOS
-        ================================= */
+        ============================================= */
 
         case 'atendimentos':
 
             $sql = "
-                SELECT a.id, a.cliente_id, a.pet_id,
-                       a.servico_id, s.nome AS servico,
-                       a.data_atendimento, a.valor,
-                       a.status, a.observacoes
+                SELECT
+                    a.id,
+                    a.cliente_id,
+                    a.pet_id,
+                    a.servico_id,
+                    c.nome AS tutor,
+                    pet.nome AS pet,
+                    pet.especie,
+                    s.nome AS servico,
+                    a.data_atendimento,
+                    a.valor,
+                    a.status,
+                    a.observacoes
+
                 FROM atendimentos a
+
+                LEFT JOIN clientes c
+                    ON c.id = a.cliente_id
+
+                LEFT JOIN pets pet
+                    ON pet.id = a.pet_id
+
                 LEFT JOIN servicos s
                     ON s.id = a.servico_id
+
                 WHERE 1=1
             ";
 
@@ -563,7 +778,8 @@ try {
                     AND a.data_atendimento >= :inicio
                 ";
 
-                $params[':inicio'] = $dataInicio;
+                $params[':inicio'] =
+                    $dataInicio;
             }
 
             if ($dataFim) {
@@ -573,7 +789,8 @@ try {
                     DATE_ADD(:fim, INTERVAL 1 DAY)
                 ";
 
-                $params[':fim'] = $dataFim;
+                $params[':fim'] =
+                    $dataFim;
             }
 
             $sql .= "
@@ -582,23 +799,54 @@ try {
             ";
 
             $stmt = $pdo->prepare($sql);
+
             $stmt->execute($params);
 
-            $resposta['dados'] = $stmt->fetchAll();
+            $resposta['dados'] =
+                $stmt->fetchAll();
 
             break;
 
-        /* =================================
+        /* =============================================
            PAGAMENTOS
-        ================================= */
+        ============================================= */
 
         case 'pagamentos':
 
             $sql = "
-                SELECT p.id, p.atendimento_id,
-                       p.valor, p.forma_pagamento,
-                       p.status, p.data_pagamento
+                SELECT
+                    p.id,
+                    p.atendimento_id,
+                    p.valor,
+                    p.forma_pagamento,
+                    p.status,
+                    p.data_pagamento,
+
+                    a.data_atendimento,
+                    a.status AS status_atendimento,
+                    a.cliente_id,
+                    a.pet_id,
+                    a.servico_id,
+
+                    c.nome AS tutor,
+                    pet.nome AS pet,
+                    pet.especie,
+                    s.nome AS servico
+
                 FROM pagamentos p
+
+                LEFT JOIN atendimentos a
+                    ON a.id = p.atendimento_id
+
+                LEFT JOIN clientes c
+                    ON c.id = a.cliente_id
+
+                LEFT JOIN pets pet
+                    ON pet.id = a.pet_id
+
+                LEFT JOIN servicos s
+                    ON s.id = a.servico_id
+
                 WHERE 1=1
             ";
 
@@ -610,7 +858,8 @@ try {
                     AND p.data_pagamento >= :inicio
                 ";
 
-                $params[':inicio'] = $dataInicio;
+                $params[':inicio'] =
+                    $dataInicio;
             }
 
             if ($dataFim) {
@@ -620,24 +869,28 @@ try {
                     DATE_ADD(:fim, INTERVAL 1 DAY)
                 ";
 
-                $params[':fim'] = $dataFim;
+                $params[':fim'] =
+                    $dataFim;
             }
 
             $sql .= "
-                ORDER BY p.data_pagamento DESC
+                ORDER BY p.data_pagamento DESC,
+                         p.id DESC
                 LIMIT 500
             ";
 
             $stmt = $pdo->prepare($sql);
+
             $stmt->execute($params);
 
-            $resposta['dados'] = $stmt->fetchAll();
+            $resposta['dados'] =
+                $stmt->fetchAll();
 
             break;
 
-        /* =================================
-           SOLICITAÇÕES
-        ================================= */
+        /* =============================================
+           SOLICITAÇÕES E FILA DE ESPERA
+        ============================================= */
 
         case 'solicitacoes':
 
@@ -654,8 +907,19 @@ try {
                     sc.periodo,
                     sc.cliente_id,
                     sc.pet_id,
+
                     c.nome AS tutor_cadastrado,
-                    p.nome AS pet_cadastrado
+
+                    p.nome AS pet_cadastrado,
+
+                    CASE
+                        WHEN sc.status IN (
+                            'Nova',
+                            'Aguardando aprovação'
+                        )
+                        THEN 1
+                        ELSE 0
+                    END AS aguardando_atendimento
 
                 FROM solicitacoes_chatbot sc
 
@@ -677,7 +941,8 @@ try {
                     AND sc.data_solicitacao >= :inicio
                 ";
 
-                $params[':inicio'] = $dataInicio;
+                $params[':inicio'] =
+                    $dataInicio;
             }
 
             if ($dataFim) {
@@ -687,21 +952,109 @@ try {
                     DATE_ADD(:fim, INTERVAL 1 DAY)
                 ";
 
-                $params[':fim'] = $dataFim;
+                $params[':fim'] =
+                    $dataFim;
             }
 
+            /* =========================================
+               PENDENTES PRIMEIRO
+               MAIS ANTIGAS NO TOPO DA FILA
+               HISTÓRICO MAIS RECENTE DEPOIS
+            ========================================= */
+
             $sql .= "
-                ORDER BY sc.data_solicitacao DESC,
-                         sc.id DESC
+                ORDER BY
+
+                    CASE
+                        WHEN sc.status IN (
+                            'Nova',
+                            'Aguardando aprovação'
+                        )
+                        THEN 0
+                        ELSE 1
+                    END ASC,
+
+                    CASE
+                        WHEN sc.status IN (
+                            'Nova',
+                            'Aguardando aprovação'
+                        )
+                        THEN sc.data_solicitacao
+                    END ASC,
+
+                    CASE
+                        WHEN sc.status IN (
+                            'Nova',
+                            'Aguardando aprovação'
+                        )
+                        THEN sc.id
+                    END ASC,
+
+                    sc.data_solicitacao DESC,
+
+                    sc.id DESC
+
                 LIMIT 500
             ";
 
             $stmt = $pdo->prepare($sql);
+
             $stmt->execute($params);
 
-            $resposta['dados'] = $stmt->fetchAll();
+            $solicitacoes = $stmt->fetchAll();
+
+            $filaEspera = [];
+
+            $historico = [];
+
+            foreach ($solicitacoes as $solicitacao) {
+
+                if (in_array(
+                    $solicitacao['status'],
+                    [
+                        'Nova',
+                        'Aguardando aprovação'
+                    ],
+                    true
+                )) {
+
+                    $filaEspera[] = $solicitacao;
+
+                } else {
+
+                    $historico[] = $solicitacao;
+                }
+            }
+
+            /* Mantém compatibilidade com o FunilPro */
+
+            $resposta['dados'] =
+                $solicitacoes;
+
+            /* Dados separados para a fila de espera */
+
+            $resposta['fila_espera'] =
+                $filaEspera;
+
+            $resposta['historico'] =
+                $historico;
+
+            $resposta['total_solicitacoes'] =
+                count($solicitacoes);
+
+            $resposta['total_pendentes'] =
+                count($filaEspera);
+
+            $resposta['total_historico'] =
+                count($historico);
+
+            $resposta['limite_registros'] = 500;
 
             break;
+
+        /* =============================================
+           RECURSO NÃO ENCONTRADO
+        ============================================= */
 
         default:
 
@@ -711,16 +1064,31 @@ try {
             ]);
     }
 
+    /* =================================================
+       RETORNAR DADOS
+    ================================================= */
+
     responder(200, $resposta);
 
 } catch (Throwable $e) {
 
+    if (
+        isset($pdo) &&
+        $pdo instanceof PDO &&
+        $pdo->inTransaction()
+    ) {
+
+        $pdo->rollBack();
+    }
+
     error_log(
-        'Erro na API Aurevitta: ' . $e->getMessage()
+        'Erro na API Aurevitta: ' .
+        $e->getMessage()
     );
 
     responder(500, [
         'sucesso' => false,
-        'erro' => 'Erro interno ao processar a operação.'
+        'erro' =>
+            'Erro interno ao processar a operação.'
     ]);
 }
