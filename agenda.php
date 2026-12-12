@@ -2,7 +2,18 @@
 <?php
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: https://aurevitta-clinica.netlify.app');
+// Autoriza apenas os domínios conhecidos do site institucional.
+$origensPermitidas = [
+    'https://aurevitta-clinica.netlify.app',
+    'https://dev.funilpro.com.br'
+];
+
+$origem = $_SERVER['HTTP_ORIGIN'] ?? '';
+header('Vary: Origin');
+
+if (in_array($origem, $origensPermitidas, true)) {
+    header('Access-Control-Allow-Origin: ' . $origem);
+}
 header('Access-Control-Allow-Methods: POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type');
 
